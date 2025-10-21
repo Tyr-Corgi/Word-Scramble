@@ -1,0 +1,213 @@
+@page "/"
+@rendermode InteractiveServer
+@inject NameScramble.Services.WordGenerationService WordGenerationService
+@inject NameScramble.Services.ValidationService ValidationService
+@inject IJSRuntime JSRuntime
+@using NameScramble.Models
+
+<PageTitle>Name Scramble</PageTitle>
+
+<div class="content-card">
+    <h1 class="title">Name Scramble</h1>
+    <p class="subtitle">Generate words from your name!</p>
+    
+    <!-- Input section -->
+    <div>
+        <input @bind="appState.UserName" 
+               @onkeypress="@(async (e) => { if (e.Key == "Enter") await GenerateWordsAsync(); })"
+               @oninput="@ValidateInput"
+               class="name-input" 
+               placeholder="Enter your name..." 
+               maxlength="20" />
+    </div>
+    
+    
+    <!-- Generate button -->
+    <div>
+        <button @onclick="GenerateWordsAsync" 
+                class="generate-btn" 
+                disabled="@(!appState.IsValidInput)">
+            Generate Words
+        </button>
+    </div>
+    
+    <!-- Error message -->
+    @if (!string.IsNullOrEmpty(appState.ErrorMessage))
+    {
+        <div class="error-message">
+            <p>@appState.ErrorMessage</p>
+        </div>
+    }
+    
+    <!-- Loading indicator -->
+    @if (appState.IsGenerating)
+    {
+        <div class="loading-container">
+            <div class="loading"></div>
+            <span class="loading-text">Generating words...</span>
+        </div>
+    }
+    
+    <!-- Results section -->
+    @if (appState.CurrentResult?.HasWords == true)
+    {
+        <div class="results-container">
+            <h2 class="results-title">Words from "@appState.UserName" (@appState.CurrentResult.Count found):</h2>
+            
+            @if (appState.CurrentResult.WordsBySource.Count > 1)
+            {
+                <!-- Show words grouped by source for multi-name input -->
+                @foreach (var source in appState.CurrentResult.WordsBySource)
+                {
+                    @if (source.Value.Count > 0)
+                    {
+                        <div class="name-source-section">
+                            <h3 class="source-title">From "@source.Key" (@source.Value.Count words):</h3>
+                            
+                            <!-- Group words by length within each source -->
+                            @foreach (var lengthGroup in source.Value.GroupBy(w => w.Length).OrderBy(g => g.Key))
+                            {
+                                <div class="word-length-section">
+                                    <h4 class="length-title">@lengthGroup.Key-letter words (@lengthGroup.Count()):</h4>
+                                    <div class="word-grid">
+                                        @foreach (var word in lengthGroup.OrderBy(w => w))
+                                        {
+                                            <a href="https://www.merriam-webster.com/dictionary/@word.ToLower()" 
+                                               target="_blank" 
+                                               class="word-item word-link" 
+                                               title="Click to define '@word'">
+                                                @word
+                                            </a>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+            }
+            else
+            {
+                <!-- Show all words grouped by length for single name input -->
+                @foreach (var lengthGroup in appState.CurrentResult.Words.GroupBy(w => w.Length).OrderBy(g => g.Key))
+                {
+                    <div class="word-length-section">
+                        <h3 class="length-title">@lengthGroup.Key-letter words (@lengthGroup.Count()):</h3>
+                        <div class="word-grid">
+                            @foreach (var word in lengthGroup.OrderBy(w => w))
+                            {
+                                <a href="https://www.merriam-webster.com/dictionary/@word.ToLower()" 
+                                   target="_blank" 
+                                   class="word-item word-link" 
+                                   title="Click to define '@word'">
+                                    @word
+                                </a>
+                            }
+                        </div>
+                    </div>
+                }
+            }
+        </div>
+    }
+    else if (appState.HasSearched && !appState.IsGenerating)
+    {
+        <div class="no-results">
+            <p>No words found for "@appState.UserName" with 3-8 letters.</p>
+            <p>Try a different name!</p>
+        </div>
+    }
+</div>
+
+@code {
+    private ApplicationState appState = new();
+
+    /// <summary>
+    /// Validates the current input and updates error messages.
+    /// </summary>
+    private async Task ValidateInput()
+    {
+        if (string.IsNullOrWhiteSpace(appState.UserName))
+        {
+            appState.ErrorMessage = null;
+            return;
+        }
+
+        var request = new WordGenerationRequest
+        {
+            Name = appState.UserName,
+            MinLength = 3,
+            MaxLength = 8
+        };
+
+        var validationResult = ValidationService.ValidateWordGenerationRequest(request);
+        
+        if (!validationResult.IsValid)
+        {
+            var errorMessage = validationResult.Errors.FirstOrDefault();
+            
+            // Show popup alert for number validation specifically
+            if (errorMessage == "I'm sorry but numbers will not work here")
+            {
+                await JSRuntime.InvokeVoidAsync("alert", errorMessage);
+                // Clear the input field after showing the alert
+                appState.UserName = new string(appState.UserName.Where(c => !char.IsDigit(c)).ToArray());
+            }
+            
+            appState.ErrorMessage = errorMessage;
+        }
+        else
+        {
+            appState.ErrorMessage = null;
+        }
+        
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// Generates all possible English words that can be formed from the letters in the user's name.
+    /// </summary>
+    private async Task GenerateWordsAsync()
+    {
+        // Check for numbers immediately when button is clicked
+        if (!string.IsNullOrWhiteSpace(appState.UserName) && appState.UserName.Any(char.IsDigit))
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "I'm sorry but numbers will not work here");
+            // Clear the input field after showing the alert
+            appState.UserName = new string(appState.UserName.Where(c => !char.IsDigit(c)).ToArray());
+            StateHasChanged();
+            return;
+        }
+
+        if (!appState.IsValidInput)
+            return;
+
+        // Clear previous errors
+        appState.ErrorMessage = null;
+        
+        // Set loading state
+        appState.IsGenerating = true;
+        appState.HasSearched = true;
+        appState.CurrentResult = null;
+        StateHasChanged();
+        
+        // Simulate processing time for better UX
+        await Task.Delay(500);
+        
+        try
+        {
+            // Generate words using the word generation service
+            appState.CurrentResult = await WordGenerationService.GenerateWordsAsync(appState.UserName);
+        }
+        catch (Exception ex)
+        {
+            appState.ErrorMessage = $"An error occurred: {ex.Message}";
+            appState.CurrentResult = null;
+        }
+        finally
+        {
+            // Clear loading state
+            appState.IsGenerating = false;
+            StateHasChanged();
+        }
+    }
+}
